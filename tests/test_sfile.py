@@ -410,3 +410,77 @@ def test_sfile_append(delim, doswap):
 
             compare_rec(data, d[0 : data.size], "Comparing initial write")
             compare_rec(data2, d[data.size :], "Comparing appended data")
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='skip recfile tests on windows')
+def test_sfile_header_numpy_values():
+    """
+    numpy arrays and scalars in the header are written by pprint and must
+    still read back without eval()
+    """
+    data = np.zeros(3, dtype=[('x', 'f8')])
+    header = {
+        'arr': np.array([1, 2, 3], dtype='i4'),
+        'farr': np.array([1.5, 2.5]),
+        'scalar': np.float64(1.5),
+        'iscalar': np.int32(7),
+        'flag': True,
+        'nothing': None,
+    }
+
+    with tempfile.TemporaryDirectory() as tdir:
+        fname = os.path.join(tdir, 'test.rec')
+        sfile.write(fname, data, header=header)
+        h = sfile.read_header(fname)
+
+    np.testing.assert_array_equal(h['arr'], header['arr'])
+    np.testing.assert_array_equal(h['farr'], header['farr'])
+    assert h['scalar'] == 1.5
+    assert h['iscalar'] == 7
+    assert h['flag'] is True
+    assert h['nothing'] is None
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='skip recfile tests on windows')
+@pytest.mark.parametrize('payload', [
+    "__import__('os').system('touch {marker}')",
+    "array(__import__('os').system('touch {marker}'))",
+    "np.ctypeslib.os.system('touch {marker}')",
+])
+def test_sfile_header_does_not_execute_code(payload):
+    """
+    a header value that is an expression must be rejected, not evaluated
+    """
+    with tempfile.TemporaryDirectory() as tdir:
+        fname = os.path.join(tdir, 'bad.rec')
+        marker = os.path.join(tdir, 'executed')
+        hdr = "{'_DTYPE': [('x', '<f8')], 'v': %s}" % payload.format(
+            marker=marker
+        )
+        with open(fname, 'w') as fobj:
+            fobj.write('SIZE = %20d\n' % 0)
+            fobj.write(hdr + '\n')
+            fobj.write('END\n\n')
+
+        with pytest.raises(ValueError):
+            sfile.read_header(fname)
+
+        assert not os.path.exists(marker)
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='skip recfile tests on windows')
+def test_sfile_size_does_not_execute_code():
+    with tempfile.TemporaryDirectory() as tdir:
+        fname = os.path.join(tdir, 'bad.rec')
+        marker = os.path.join(tdir, 'executed')
+        with open(fname, 'w') as fobj:
+            fobj.write(
+                "SIZE = __import__('os').system('touch %s')\n" % marker
+            )
+            fobj.write("{'_DTYPE': [('x', '<f8')]}\n")
+            fobj.write('END\n\n')
+
+        with pytest.raises(ValueError):
+            sfile.read_header(fname)
+
+        assert not os.path.exists(marker)

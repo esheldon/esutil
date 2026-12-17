@@ -28,6 +28,7 @@ from . import sfile
 from . import ostools
 from . import hdfs
 from .hdfs import is_in_hdfs
+import ast
 import os
 
 fits_package = None
@@ -174,9 +175,9 @@ def read(fileobj, **keywords):
                 YAML Ain't Markup Language
         pyobj
             A straight dump of an object to disk using it's repr().  Files are
-            written using pprint, read simply using eval(open(file).read()).
-
-            This is not secure so use with caution.
+            written using pprint, read back with ast.literal_eval(), so
+            only Python literals (strings, numbers, tuples, lists, dicts,
+            sets, booleans, None) are supported.
 
 
     Revision History:
@@ -325,9 +326,9 @@ def write(fileobj, data, **keywords):
                 YAML Ain't Markup Language
         pyobj
             A straight dump of an object to disk using it's repr().  Files are
-            written using pprint, read simply using eval(open(file).read()).
-
-            This is not secure so use with caution.
+            written using pprint, read back with ast.literal_eval(), so
+            only Python literals (strings, numbers, tuples, lists, dicts,
+            sets, booleans, None) are supported.
 
 
     """
@@ -655,10 +656,10 @@ def write_xml(fileobj, data, **keywords):
 def read_yaml(fileobj, **keywords):
     if isinstance(fileobj, str):
         with open(fileobj) as fobj:
-            res = yaml.load(fobj, Loader=yaml.Loader)
+            res = yaml.safe_load(fobj)
 
     else:
-        res = yaml.load(fileobj, Loader=yaml.Loader)
+        res = yaml.safe_load(fileobj)
 
     return res
 
@@ -678,10 +679,10 @@ def read_pyobj(fileobj, **keywords):
     if isinstance(fileobj, str):
 
         with open(fileobj) as fobj:
-            res = eval(fobj.read())
+            res = ast.literal_eval(fobj.read())
 
     else:
-        res = eval(fileobj.read())
+        res = ast.literal_eval(fileobj.read())
 
     return res
 
