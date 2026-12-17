@@ -1,3 +1,13 @@
+0.6.18 (unreleased)
+-------------------
+
+Bug Fixes
+
+    - Security: reading a file no longer runs code from it.  The SFile/.rec
+      header is parsed without eval() (Python literals plus numpy array and
+      scalar constructors), the SIZE line is parsed with int(), read_yaml uses
+      yaml.safe_load, and read_pyobj uses ast.literal_eval.  See issue #118.
+
 0.6.17
 ------
 

@@ -42,6 +42,7 @@ Classes
     SFile.  See docs for sfile.SFile for details.
 """
 # vim: set filetype=python :
+import ast
 import sys
 import os
 import pprint
@@ -49,9 +50,64 @@ import copy
 
 import numpy as np
 
-# importing array will allow array types in the header to be properly
-# eval()uated.  Not sure if this works for all dtypes.
-from numpy import array  # noqa
+# Header values are Python literals, plus numpy arrays and scalars as
+# written by pprint (e.g. array([1, 2]) or np.float64(1.5)).  They are parsed
+# with _parse_header_value() instead of eval(), so a header can never run code.
+_HEADER_CALLS = {
+    "array", "float16", "float32", "float64", "longdouble",
+    "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64",
+    "bool_", "str_", "bytes_", "complex64", "complex128",
+}
+
+
+def _header_call_name(func):
+    if isinstance(func, ast.Name):
+        return func.id
+    if (
+        isinstance(func, ast.Attribute)
+        and isinstance(func.value, ast.Name)
+        and func.value.id in ("np", "numpy")
+    ):
+        return func.attr
+    return None
+
+
+def _parse_header_node(node):
+    if isinstance(node, ast.Call):
+        name = _header_call_name(node.func)
+        if name not in _HEADER_CALLS:
+            raise ValueError("unsupported call in header: %s" % ast.dump(node.func))
+        args = [_parse_header_node(a) for a in node.args]
+        kwargs = {k.arg: _parse_header_node(k.value) for k in node.keywords if k.arg}
+        if len(kwargs) != len(node.keywords):
+            raise ValueError("unsupported **kwargs in header")
+        return getattr(np, name)(*args, **kwargs)
+    if isinstance(node, ast.Tuple):
+        return tuple(_parse_header_node(e) for e in node.elts)
+    if isinstance(node, ast.List):
+        return [_parse_header_node(e) for e in node.elts]
+    if isinstance(node, ast.Set):
+        return {_parse_header_node(e) for e in node.elts}
+    if isinstance(node, ast.Dict):
+        if None in node.keys:
+            raise ValueError("unsupported ** in header dict")
+        return {
+            _parse_header_node(k): _parse_header_node(v)
+            for k, v in zip(node.keys, node.values)
+        }
+    if isinstance(node, ast.Name) and node.id in _HEADER_CALLS:
+        # numpy type used as an argument, e.g. dtype=int32
+        return getattr(np, node.id)
+    # numbers, strings, bytes, True/False/None, signed and complex numbers
+    return ast.literal_eval(node)
+
+
+def _parse_header_value(text):
+    """
+    Parse a header string written by pprint without eval().  Accepts Python
+    literals and numpy array/scalar constructors with literal arguments.
+    """
+    return _parse_header_node(ast.parse(text.strip(), mode="eval").body)
 
 from . import recfile
 
@@ -562,7 +618,8 @@ class SFile(object):
             self._size = data.size
 
             # As long as the dict contains types that can be represented as
-            # constants, this pretty printing can be eval()d.
+            # literals or numpy arrays/scalars, this pretty printing can be
+            # read back by _parse_header_value().
 
             hdr_dict_string = pprint.pformat(self._hdr)
 
@@ -634,7 +691,7 @@ class SFile(object):
         else:
             self.cannot_append_oldheader = False
 
-        size = eval(lsplit[1])
+        size = int(lsplit[1])
 
         return size
 
@@ -669,7 +726,8 @@ class SFile(object):
 
 
         In between the SIZE and END lines is the header data.  This is a
-        string that must eval() to a dictionary.  It must contain the
+        string that must parse as a dictionary of Python literals (numpy
+        arrays and scalars are also accepted); it is never eval()d.  It must contain the
         following entry:
 
               _DTYPE = array data type description in list of tuples or
@@ -705,7 +763,7 @@ class SFile(object):
         not matter.
 
         The rest of the keywords can by any variable can be used as long as it
-        can be eval()d.
+        is a Python literal or a numpy array/scalar.
 
         An example header:
             SIZE =                   10
@@ -755,7 +813,7 @@ class SFile(object):
 
         hdrdict_string_lines = lines[1: len(lines) - 3]
         hdrdict_string = " ".join(hdrdict_string_lines)
-        hdr = eval(hdrdict_string)
+        hdr = _parse_header_value(hdrdict_string)
 
         hdr["_SIZE"] = size
 
